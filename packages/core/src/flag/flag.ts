@@ -54,6 +54,13 @@ export const Flag = {
   get OPENCODE_DISABLE_PROJECT_CONFIG() {
     return truthy("OPENCODE_DISABLE_PROJECT_CONFIG")
   },
+  get OPENCODE_DISABLE_EXTERNAL_SKILLS() {
+    return truthy("OPENCODE_DISABLE_EXTERNAL_SKILLS")
+  },
+  get OPENCODE_DISABLE_CLAUDE_CODE_SKILLS() {
+    const disabled = truthy("OPENCODE_DISABLE_CLAUDE_CODE_SKILLS")
+    return disabled || truthy("OPENCODE_DISABLE_CLAUDE_CODE")
+  },
   get OPENCODE_EXPERIMENTAL_REFERENCES() {
     return enabledByExperimental("OPENCODE_EXPERIMENTAL_REFERENCES")
   },

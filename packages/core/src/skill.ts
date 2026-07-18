@@ -2,15 +2,17 @@ export * as SkillV2 from "./skill"
 
 import { makeLocationNode } from "./effect/app-node"
 import path from "path"
-import { Context, Effect, Layer, Schema, Types } from "effect"
+import { Context, Effect, Layer, Scope, Schema, Stream, Types } from "effect"
 import { Skill } from "@opencode-ai/schema/skill"
 import { AgentV2 } from "./agent"
 import { ConfigMarkdown } from "./config/markdown"
+import { EventV2 } from "./event"
 import { FSUtil } from "./fs-util"
 import { PermissionV2 } from "./permission"
 import { AbsolutePath } from "./schema"
 import { SkillDiscovery } from "./skill/discovery"
 import { State } from "./state"
+import { Watcher } from "./filesystem/watcher"
 
 export const DirectorySource = Skill.DirectorySource
 export type DirectorySource = Skill.DirectorySource
@@ -58,6 +60,47 @@ const layer = Layer.effect(
   Effect.gen(function* () {
     const discovery = yield* SkillDiscovery.Service
     const fs = yield* FSUtil.Service
+    const scope = yield* Scope.Scope
+
+    const watcher = yield* Watcher.Service
+    const cache = new Map<string, Info[]>()
+    const watches = new Map<string, Watcher.Unsubscribe>
+
+    const invalidate = (source: Source) => {
+      cache.delete(Source.key(source))
+    }
+
+    const invalidateDirectory = (file: string) => {
+      for (const source of state.get().sources) {
+        if (source.type !== "directory") continue
+        if (!file.startsWith(source.path + path.sep)) continue
+        invalidate(source)
+      }
+    }
+
+    const syncWatches = (sources: ReadonlyArray<Source>) =>
+      Effect.gen(function* () {
+        const directories = new Set(sources.filter((s) => s.type === "directory").map((s) => s.path as string))
+        for (const [directory, unsubscribe] of watches) {
+          if (directories.has(directory)) continue
+          watches.delete(directory)
+          yield* unsubscribe
+        }
+        for (const directory of directories) {
+          if (watches.has(directory)) continue
+          const unsubscribe = yield* watcher.watch(directory)
+          watches.set(directory, unsubscribe)
+        }
+      })
+
+    const reconcile = (sources: ReadonlyArray<Source>) =>
+      Effect.gen(function* () {
+        const keys = new Set(sources.map(Source.key))
+        for (const key of cache.keys()) {
+          if (!keys.has(key)) cache.delete(key)
+        }
+        yield* syncWatches(sources)
+      }).pipe(Effect.provideService(Scope.Scope, scope))
 
     const state = State.create<Data, Draft>({
       initial: () => ({ sources: [] }),
@@ -68,7 +111,19 @@ const layer = Layer.effect(
         },
         list: () => draft.sources as Source[],
       }),
+      finalize: (draft) => reconcile(draft.list()),
     })
+
+    yield* Effect.addFinalizer(() =>
+      Effect.forEach(watches.values(), (unsubscribe) => unsubscribe, { discard: true }),
+    )
+
+    const events = yield* EventV2.Service
+
+    yield* events.subscribe(Watcher.Event.Updated).pipe(
+      Stream.runForEach((event) => Effect.sync(() => invalidateDirectory(event.data.file))),
+      Effect.forkScoped({ startImmediately: true }),
+    )
 
     const load = Effect.fn("SkillV2.load")(function* (source: Source) {
       const skills: Info[] = []
@@ -104,9 +159,6 @@ const layer = Layer.effect(
       return skills
     })
 
-    // QUESTION(Dax): Should local skill sources invalidate on filesystem watch
-    // events, following the reload policy chosen for other context sources?
-    const cache = new Map<string, Info[]>()
     const list = Effect.fn("SkillV2.list")(function* () {
       const skills = new Map<string, Info>()
       for (const source of state.get().sources) {
@@ -129,4 +181,4 @@ const layer = Layer.effect(
   }),
 )
 
-export const node = makeLocationNode({ service: Service, layer, deps: [SkillDiscovery.node, FSUtil.node] })
+export const node = makeLocationNode({ service: Service, layer, deps: [SkillDiscovery.node, FSUtil.node, EventV2.node, Watcher.node] })
