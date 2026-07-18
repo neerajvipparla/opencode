@@ -109,15 +109,22 @@ const layer = Layer.effect(
 
     const watch = (directory: string, ignore: string[] = []) =>
       Effect.acquireRelease(
-        Effect.promise(() => w.subscribe(directory, callback, { ignore, backend })).pipe(
-          Effect.timeout(SUBSCRIBE_TIMEOUT_MS),
-          Effect.map((subscription) => Effect.promise(() => subscription.unsubscribe()).pipe(Effect.ignore)),
-          Effect.catchCause((cause) =>
-            Effect.logError("failed to watch directory", { directory, cause: Cause.pretty(cause) }).pipe(
-              Effect.as(Effect.void),
-            ),
-          ),
-        ),
+        Effect.suspend(() => {
+          const pending = w.subscribe(directory, callback, { ignore, backend })
+          return Effect.promise(() => pending).pipe(
+            Effect.timeout(SUBSCRIBE_TIMEOUT_MS),
+            Effect.map((subscription) => Effect.promise(() => subscription.unsubscribe()).pipe(Effect.ignore)),
+            Effect.catchCause((cause) => {
+              // A late-resolving subscribe() after the timeout must still be
+              // unsubscribed, or its native watch handle leaks for the
+              // process lifetime (mirrors subscribe() above).
+              pending.then((subscription) => subscription.unsubscribe()).catch(() => {})
+              return Effect.logError("failed to watch directory", { directory, cause: Cause.pretty(cause) }).pipe(
+                Effect.as(Effect.void),
+              )
+            }),
+          )
+        }),
         (unsubscribe) => unsubscribe,
       )
 

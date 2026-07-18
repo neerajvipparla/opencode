@@ -54,6 +54,11 @@ export const Flag = {
   get OPENCODE_DISABLE_PROJECT_CONFIG() {
     return truthy("OPENCODE_DISABLE_PROJECT_CONFIG")
   },
+  // Mirrors packages/opencode/src/effect/runtime-flags.ts's
+  // disableExternalSkills/disableClaudeCodeSkills (same env vars, V1 skill
+  // discovery). Core cannot depend on opencode's Effect Config-based
+  // RuntimeFlags, so this reads process.env directly like the rest of this
+  // file; keep both definitions' semantics in sync if either changes.
   get OPENCODE_DISABLE_EXTERNAL_SKILLS() {
     return truthy("OPENCODE_DISABLE_EXTERNAL_SKILLS")
   },
